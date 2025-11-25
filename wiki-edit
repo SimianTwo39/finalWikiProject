@@ -1,0 +1,72 @@
+#!/bin/bash
+# wiki-edit - Edit a wiki page
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-edit [OPTIONS] <PAGE>
+
+Edit an existing wiki page.
+
+OPTIONS:
+    -h, --help      Show this help message
+
+ARGUMENTS:
+    PAGE            Page name or filename (without .md extension)
+
+EXAMPLES:
+    wiki-edit home
+    wiki-edit "my-project"
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        *)
+            PAGE="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$PAGE" ]]; then
+    echo "Error: Page name required"
+    show_help
+    exit 1
+fi
+
+# Remove .md extension if provided
+PAGE="${PAGE%.md}"
+
+FILEPATH="$WIKI_DIR/pages/$PAGE.md"
+
+if [[ ! -f "$FILEPATH" ]]; then
+    echo "Error: Page '$PAGE' not found"
+    echo ""
+    echo "Did you mean one of these?"
+    grep -i "$PAGE" "$WIKI_DIR/.wiki/index" | cut -d'|' -f1-2 | head -5 || echo "  No similar pages found"
+    exit 1
+fi
+
+# Update modified date in index
+sed -i.bak "s/^$PAGE|\\([^|]*\\)|\\([^|]*\\)|[^|]*|/$$PAGE|\1|\2|$(date +%Y-%m-%d)|/" "$WIKI_DIR/.wiki/index"
+rm -f "$WIKI_DIR/.wiki/index.bak"
+
+# Open in editor
+EDITOR="${EDITOR:-nano}"
+"$EDITOR" "$FILEPATH"
+
+echo "✓ Updated page: $PAGE"

@@ -1,0 +1,105 @@
+#!/bin/bash
+# wiki-newpage - Create a new wiki page
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-newpage [OPTIONS] <TITLE>
+
+Create a new wiki page.
+
+OPTIONS:
+    -h, --help          Show this help message
+    -t, --tags TAGS     Comma-separated tags for the page
+    -e, --no-edit       Don't open editor after creation
+
+ARGUMENTS:
+    TITLE               Page title (required)
+
+EXAMPLES:
+    wiki-newpage "My New Page"
+    wiki-newpage "Project Ideas" --tags "projects,ideas"
+    wiki-newpage "Quick Note" --no-edit
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+TAGS=""
+OPEN_EDITOR=1
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -t|--tags)
+            TAGS="$2"
+            shift 2
+            ;;
+        -e|--no-edit)
+            OPEN_EDITOR=0
+            shift
+            ;;
+        *)
+            TITLE="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$TITLE" ]]; then
+    echo "Error: Page title required"
+    show_help
+    exit 1
+fi
+
+# Convert title to filename (lowercase, replace spaces with hyphens)
+FILENAME=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/--*/-/g' | sed 's/^-//' | sed 's/-$//')
+FILEPATH="$WIKI_DIR/pages/$FILENAME.md"
+
+if [[ -f "$FILEPATH" ]]; then
+    echo "Error: Page '$FILENAME' already exists"
+    exit 1
+fi
+
+# Create page with template
+cat > "$FILEPATH" << EOF
+# $TITLE
+
+Created: $(date +%Y-%m-%d)
+
+---
+
+<!-- Write your content here -->
+
+EOF
+
+# Add to index
+echo "$FILENAME|$TITLE|$(date +%Y-%m-%d)|$(date +%Y-%m-%d)|$TAGS" >> "$WIKI_DIR/.wiki/index"
+
+# Handle tags
+if [[ -n "$TAGS" ]]; then
+    IFS=',' read -ra TAG_ARRAY <<< "$TAGS"
+    for tag in "${TAG_ARRAY[@]}"; do
+        tag=$(echo "$tag" | xargs) # trim whitespace
+        TAG_FILE="$WIKI_DIR/.wiki/tags/$tag"
+        echo "$FILENAME" >> "$TAG_FILE"
+    done
+fi
+
+echo "✓ Created page: $FILENAME"
+
+# Open in editor
+if [[ $OPEN_EDITOR -eq 1 ]]; then
+    EDITOR="${EDITOR:-nano}"
+    "$EDITOR" "$FILEPATH"
+fi

@@ -1,0 +1,110 @@
+#!/bin/bash
+# wiki-delete - Delete a wiki page
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-delete [OPTIONS] <PAGE>
+
+Delete a wiki page and its metadata.
+
+OPTIONS:
+    -h, --help      Show this help message
+    -f, --force     Skip confirmation prompt
+
+ARGUMENTS:
+    PAGE            Page name or filename (without .md extension)
+
+EXAMPLES:
+    wiki-delete old-notes
+    wiki-delete "my-page" --force
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+FORCE=0
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -f|--force)
+            FORCE=1
+            shift
+            ;;
+        *)
+            PAGE="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$PAGE" ]]; then
+    echo "Error: Page name required"
+    show_help
+    exit 1
+fi
+
+# Remove .md extension if provided
+PAGE="${PAGE%.md}"
+
+FILEPATH="$WIKI_DIR/pages/$PAGE.md"
+
+if [[ ! -f "$FILEPATH" ]]; then
+    echo "Error: Page '$PAGE' not found"
+    exit 1
+fi
+
+# Get page info
+PAGE_INFO=$(grep "^$PAGE|" "$WIKI_DIR/.wiki/index" || true)
+PAGE_TITLE=$(echo "$PAGE_INFO" | cut -d'|' -f2)
+
+# Confirm deletion
+if [[ $FORCE -eq 0 ]]; then
+    echo "Delete page: $PAGE_TITLE ($PAGE)"
+    read -p "Are you sure? (y/N) " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        echo "Deletion cancelled"
+        exit 0
+    fi
+fi
+
+# Remove from tag files
+if [[ -n "$PAGE_INFO" ]]; then
+    TAGS=$(echo "$PAGE_INFO" | cut -d'|' -f5)
+    if [[ -n "$TAGS" ]]; then
+        IFS=',' read -ra TAG_ARRAY <<< "$TAGS"
+        for tag in "${TAG_ARRAY[@]}"; do
+            tag=$(echo "$tag" | xargs)
+            TAG_FILE="$WIKI_DIR/.wiki/tags/$tag"
+            if [[ -f "$TAG_FILE" ]]; then
+                sed -i.bak "/^$PAGE$/d" "$TAG_FILE"
+                rm -f "$TAG_FILE.bak"
+                # Remove empty tag files
+                if [[ ! -s "$TAG_FILE" ]]; then
+                    rm -f "$TAG_FILE"
+                fi
+            fi
+        done
+    fi
+fi
+
+# Remove from index
+grep -v "^$PAGE|" "$WIKI_DIR/.wiki/index" > "$WIKI_DIR/.wiki/index.tmp"
+mv "$WIKI_DIR/.wiki/index.tmp" "$WIKI_DIR/.wiki/index"
+
+# Delete page file
+rm "$FILEPATH"
+
+echo "✓ Deleted page: $PAGE"

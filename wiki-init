@@ -1,0 +1,106 @@
+#!/bin/bash
+# wiki-init - Initialize a new wiki
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-init [OPTIONS] [DIRECTORY]
+
+Initialize a new wiki repository.
+
+OPTIONS:
+    -h, --help      Show this help message
+    -f, --force     Force initialization (overwrite existing wiki)
+
+ARGUMENTS:
+    DIRECTORY       Wiki directory (default: ~/wiki or \$WIKI_DIR)
+
+EXAMPLES:
+    wiki-init
+    wiki-init ~/my-wiki
+    wiki-init --force
+
+EOF
+}
+
+FORCE=0
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -f|--force)
+            FORCE=1
+            shift
+            ;;
+        *)
+            WIKI_DIR="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -d "$WIKI_DIR/.wiki" && $FORCE -eq 0 ]]; then
+    echo "Error: Wiki already exists at $WIKI_DIR"
+    echo "Use --force to reinitialize"
+    exit 1
+fi
+
+echo "Initializing wiki at: $WIKI_DIR"
+
+# Create directory structure
+mkdir -p "$WIKI_DIR"/{pages,.wiki/tags}
+
+# Create config file
+cat > "$WIKI_DIR/.wiki/config" << EOF
+# Wiki Configuration
+WIKI_VERSION=1.0
+CREATED=$(date +%Y-%m-%d)
+EDITOR=${EDITOR:-nano}
+EOF
+
+# Create empty index
+echo "# Wiki Page Index" > "$WIKI_DIR/.wiki/index"
+echo "# Format: filename|title|created|modified|tags" >> "$WIKI_DIR/.wiki/index"
+
+# Create welcome page
+WELCOME_FILE="$WIKI_DIR/pages/home.md"
+cat > "$WELCOME_FILE" << 'EOF'
+# Welcome to Your Wiki
+
+This is your personal wiki! Start by creating new pages and organizing your knowledge.
+
+## Getting Started
+
+- Create a new page: `wiki-newpage "Page Title"`
+- Edit this page: `wiki-edit home`
+- List all pages: `wiki-list`
+- Search content: `wiki-search "query"`
+- Add tags: `wiki-tag home add getting-started`
+
+## Tips
+
+- Use markdown for formatting
+- Tag pages for easy organization
+- Search is your friend for finding information
+
+Happy wiki-ing!
+EOF
+
+# Add home page to index
+echo "home|Welcome to Your Wiki|$(date +%Y-%m-%d)|$(date +%Y-%m-%d)|" >> "$WIKI_DIR/.wiki/index"
+
+echo "✓ Wiki initialized successfully!"
+echo ""
+echo "Directory: $WIKI_DIR"
+echo "Pages: $WIKI_DIR/pages/"
+echo ""
+echo "Next steps:"
+echo "  1. Set WIKI_DIR in your shell: export WIKI_DIR='$WIKI_DIR'"
+echo "  2. View your home page: wiki-edit home"
+echo "  3. Create a new page: wiki-newpage 'My First Page'"

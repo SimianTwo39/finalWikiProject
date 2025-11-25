@@ -1,0 +1,114 @@
+#!/bin/bash
+# wiki-rename - Rename a wiki page
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-rename [OPTIONS] <OLD_NAME> <NEW_TITLE>
+
+Rename a wiki page, updating all metadata.
+
+OPTIONS:
+    -h, --help      Show this help message
+
+ARGUMENTS:
+    OLD_NAME        Current page name (without .md extension)
+    NEW_TITLE       New page title
+
+EXAMPLES:
+    wiki-rename old-page "New Page Title"
+    wiki-rename draft-notes "Final Notes"
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        *)
+            if [[ -z "$OLD_NAME" ]]; then
+                OLD_NAME="$1"
+            elif [[ -z "$NEW_TITLE" ]]; then
+                NEW_TITLE="$1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$OLD_NAME" || -z "$NEW_TITLE" ]]; then
+    echo "Error: Both OLD_NAME and NEW_TITLE required"
+    show_help
+    exit 1
+fi
+
+# Remove .md extension if provided
+OLD_NAME="${OLD_NAME%.md}"
+
+OLD_FILEPATH="$WIKI_DIR/pages/$OLD_NAME.md"
+
+if [[ ! -f "$OLD_FILEPATH" ]]; then
+    echo "Error: Page '$OLD_NAME' not found"
+    exit 1
+fi
+
+# Convert new title to filename
+NEW_NAME=$(echo "$NEW_TITLE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/--*/-/g' | sed 's/^-//' | sed 's/-$//')
+NEW_FILEPATH="$WIKI_DIR/pages/$NEW_NAME.md"
+
+if [[ -f "$NEW_FILEPATH" && "$OLD_NAME" != "$NEW_NAME" ]]; then
+    echo "Error: A page named '$NEW_NAME' already exists"
+    exit 1
+fi
+
+# Get old page info
+OLD_INFO=$(grep "^$OLD_NAME|" "$WIKI_DIR/.wiki/index")
+OLD_TITLE=$(echo "$OLD_INFO" | cut -d'|' -f2)
+CREATED=$(echo "$OLD_INFO" | cut -d'|' -f3)
+TAGS=$(echo "$OLD_INFO" | cut -d'|' -f5)
+
+echo "Renaming: $OLD_TITLE ($OLD_NAME) → $NEW_TITLE ($NEW_NAME)"
+
+# Update title in the page file itself
+if grep -q "^# " "$OLD_FILEPATH"; then
+    sed -i.bak "1s/^# .*/# $NEW_TITLE/" "$OLD_FILEPATH"
+    rm -f "$OLD_FILEPATH.bak"
+fi
+
+# Rename file if name changed
+if [[ "$OLD_NAME" != "$NEW_NAME" ]]; then
+    mv "$OLD_FILEPATH" "$NEW_FILEPATH"
+fi
+
+# Update tag files
+if [[ -n "$TAGS" ]]; then
+    IFS=',' read -ra TAG_ARRAY <<< "$TAGS"
+    for tag in "${TAG_ARRAY[@]}"; do
+        tag=$(echo "$tag" | xargs)
+        TAG_FILE="$WIKI_DIR/.wiki/tags/$tag"
+        if [[ -f "$TAG_FILE" ]]; then
+            sed -i.bak "s/^$OLD_NAME$/$NEW_NAME/" "$TAG_FILE"
+            rm -f "$TAG_FILE.bak"
+        fi
+    done
+fi
+
+# Update index
+sed -i.bak "/^$OLD_NAME|/d" "$WIKI_DIR/.wiki/index"
+echo "$NEW_NAME|$NEW_TITLE|$CREATED|$(date +%Y-%m-%d)|$TAGS" >> "$WIKI_DIR/.wiki/index"
+rm -f "$WIKI_DIR/.wiki/index.bak"
+
+echo "✓ Page renamed successfully"
+echo "  Name: $OLD_NAME → $NEW_NAME"
+echo "  Title: $OLD_TITLE → $NEW_TITLE"

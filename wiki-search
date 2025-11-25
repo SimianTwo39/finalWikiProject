@@ -1,0 +1,137 @@
+#!/bin/bash
+# wiki-search - Search wiki pages
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-search [OPTIONS] <QUERY>
+
+Search wiki pages by title or content.
+
+OPTIONS:
+    -h, --help          Show this help message
+    -t, --title-only    Search titles only
+    -c, --content-only  Search content only
+    -i, --ignore-case   Case-insensitive search (default)
+    -C, --case-sensitive Case-sensitive search
+
+ARGUMENTS:
+    QUERY               Search query (required)
+
+EXAMPLES:
+    wiki-search "python"
+    wiki-search "TODO" --title-only
+    wiki-search "project" --case-sensitive
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+SEARCH_TITLE=1
+SEARCH_CONTENT=1
+CASE_FLAG="-i"
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -t|--title-only)
+            SEARCH_CONTENT=0
+            shift
+            ;;
+        -c|--content-only)
+            SEARCH_TITLE=0
+            shift
+            ;;
+        -i|--ignore-case)
+            CASE_FLAG="-i"
+            shift
+            ;;
+        -C|--case-sensitive)
+            CASE_FLAG=""
+            shift
+            ;;
+        *)
+            QUERY="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$QUERY" ]]; then
+    echo "Error: Search query required"
+    show_help
+    exit 1
+fi
+
+FOUND_COUNT=0
+
+# Search titles
+if [[ $SEARCH_TITLE -eq 1 ]]; then
+    TITLE_RESULTS=$(grep $CASE_FLAG "^[^#].*|.*$QUERY" "$WIKI_DIR/.wiki/index" || true)
+    if [[ -n "$TITLE_RESULTS" ]]; then
+        echo "=== Title Matches ==="
+        echo ""
+        echo "$TITLE_RESULTS" | while IFS='|' read -r name title created modified tags; do
+            echo "  $title ($name)"
+            FOUND_COUNT=$((FOUND_COUNT + 1))
+        done
+        echo ""
+    fi
+fi
+
+# Search content
+if [[ $SEARCH_CONTENT -eq 1 ]]; then
+    echo "=== Content Matches ==="
+    echo ""
+    
+    CONTENT_FOUND=0
+    for file in "$WIKI_DIR/pages"/*.md; do
+        if [[ ! -f "$file" ]]; then
+            continue
+        fi
+        
+        FILENAME=$(basename "$file" .md)
+        
+        # Get page title from index
+        PAGE_TITLE=$(grep "^$FILENAME|" "$WIKI_DIR/.wiki/index" | cut -d'|' -f2)
+        
+        # Search file content
+        MATCHES=$(grep -n $CASE_FLAG "$QUERY" "$file" || true)
+        
+        if [[ -n "$MATCHES" ]]; then
+            echo "  $PAGE_TITLE ($FILENAME):"
+            echo "$MATCHES" | head -3 | while IFS=':' read -r line_num line_content; do
+                echo "    Line $line_num: ${line_content:0:80}"
+            done
+            
+            MATCH_COUNT=$(echo "$MATCHES" | wc -l)
+            if [[ $MATCH_COUNT -gt 3 ]]; then
+                echo "    ... and $((MATCH_COUNT - 3)) more matches"
+            fi
+            echo ""
+            CONTENT_FOUND=$((CONTENT_FOUND + 1))
+            FOUND_COUNT=$((FOUND_COUNT + 1))
+        fi
+    done
+    
+    if [[ $CONTENT_FOUND -eq 0 ]]; then
+        echo "  No content matches found"
+        echo ""
+    fi
+fi
+
+if [[ $FOUND_COUNT -eq 0 ]]; then
+    echo "No results found for: $QUERY"
+else
+    echo "Found matches in $FOUND_COUNT page(s)"
+fi

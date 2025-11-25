@@ -1,0 +1,199 @@
+#!/bin/bash
+# wiki-tag - Manage page tags
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-tag [OPTIONS] <PAGE> <ACTION> [TAG]
+
+Manage tags for wiki pages.
+
+ACTIONS:
+    add TAG         Add a tag to the page
+    remove TAG      Remove a tag from the page
+    list            List all tags for the page
+    show TAG        Show all pages with the given tag
+
+OPTIONS:
+    -h, --help      Show this help message
+
+ARGUMENTS:
+    PAGE            Page name (required for add/remove/list)
+    TAG             Tag name (required for add/remove/show)
+
+EXAMPLES:
+    wiki-tag home add tutorial
+    wiki-tag my-page remove draft
+    wiki-tag my-page list
+    wiki-tag show projects
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        *)
+            if [[ -z "$PAGE" ]]; then
+                PAGE="$1"
+            elif [[ -z "$ACTION" ]]; then
+                ACTION="$1"
+            elif [[ -z "$TAG" ]]; then
+                TAG="$1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+# Special case: listing all tags
+if [[ "$PAGE" == "list" && -z "$ACTION" ]]; then
+    echo "=== All Tags ==="
+    echo ""
+    if [[ -d "$WIKI_DIR/.wiki/tags" ]]; then
+        for tag_file in "$WIKI_DIR/.wiki/tags"/*; do
+            if [[ -f "$tag_file" ]]; then
+                tag=$(basename "$tag_file")
+                count=$(wc -l < "$tag_file")
+                echo "  $tag ($count page(s))"
+            fi
+        done
+    else
+        echo "  No tags found"
+    fi
+    exit 0
+fi
+
+# Special case: showing pages with a tag
+if [[ "$PAGE" == "show" && -n "$ACTION" ]]; then
+    TAG="$ACTION"
+    TAG_FILE="$WIKI_DIR/.wiki/tags/$TAG"
+    if [[ ! -f "$TAG_FILE" ]]; then
+        echo "No pages found with tag: $TAG"
+        exit 0
+    fi
+    
+    echo "=== Pages tagged with '$TAG' ==="
+    echo ""
+    while read -r page_name; do
+        PAGE_TITLE=$(grep "^$page_name|" "$WIKI_DIR/.wiki/index" | cut -d'|' -f2)
+        echo "  $PAGE_TITLE ($page_name)"
+    done < "$TAG_FILE"
+    exit 0
+fi
+
+if [[ -z "$PAGE" || -z "$ACTION" ]]; then
+    echo "Error: PAGE and ACTION required"
+    show_help
+    exit 1
+fi
+
+# Remove .md extension if provided
+PAGE="${PAGE%.md}"
+
+FILEPATH="$WIKI_DIR/pages/$PAGE.md"
+
+if [[ ! -f "$FILEPATH" ]]; then
+    echo "Error: Page '$PAGE' not found"
+    exit 1
+fi
+
+case $ACTION in
+    add)
+        if [[ -z "$TAG" ]]; then
+            echo "Error: TAG required for add action"
+            exit 1
+        fi
+        
+        # Check if tag already exists
+        PAGE_INFO=$(grep "^$PAGE|" "$WIKI_DIR/.wiki/index")
+        CURRENT_TAGS=$(echo "$PAGE_INFO" | cut -d'|' -f5)
+        
+        if [[ "$CURRENT_TAGS" == *"$TAG"* ]]; then
+            echo "Tag '$TAG' already exists on page '$PAGE'"
+            exit 0
+        fi
+        
+        # Add tag to page
+        if [[ -n "$CURRENT_TAGS" ]]; then
+            NEW_TAGS="$CURRENT_TAGS,$TAG"
+        else
+            NEW_TAGS="$TAG"
+        fi
+        
+        # Update index
+        sed -i.bak "s|^$PAGE|\\([^|]*\\)|\\([^|]*\\)|\\([^|]*\\)|[^|]*$|$PAGE|\1|\2|\3|$NEW_TAGS|" "$WIKI_DIR/.wiki/index"
+        rm -f "$WIKI_DIR/.wiki/index.bak"
+        
+        # Add to tag file
+        TAG_FILE="$WIKI_DIR/.wiki/tags/$TAG"
+        echo "$PAGE" >> "$TAG_FILE"
+        
+        echo "✓ Added tag '$TAG' to page '$PAGE'"
+        ;;
+        
+    remove)
+        if [[ -z "$TAG" ]]; then
+            echo "Error: TAG required for remove action"
+            exit 1
+        fi
+        
+        # Get current tags
+        PAGE_INFO=$(grep "^$PAGE|" "$WIKI_DIR/.wiki/index")
+        CURRENT_TAGS=$(echo "$PAGE_INFO" | cut -d'|' -f5)
+        
+        if [[ "$CURRENT_TAGS" != *"$TAG"* ]]; then
+            echo "Tag '$TAG' not found on page '$PAGE'"
+            exit 0
+        fi
+        
+        # Remove tag from list
+        NEW_TAGS=$(echo "$CURRENT_TAGS" | sed "s/,*$TAG,*//" | sed 's/^,//' | sed 's/,$//')
+        
+        # Update index
+        sed -i.bak "s|^$PAGE|\\([^|]*\\)|\\([^|]*\\)|\\([^|]*\\)|[^|]*$|$PAGE|\1|\2|\3|$NEW_TAGS|" "$WIKI_DIR/.wiki/index"
+        rm -f "$WIKI_DIR/.wiki/index.bak"
+        
+        # Remove from tag file
+        TAG_FILE="$WIKI_DIR/.wiki/tags/$TAG"
+        if [[ -f "$TAG_FILE" ]]; then
+            sed -i.bak "/^$PAGE$/d" "$TAG_FILE"
+            rm -f "$TAG_FILE.bak"
+            # Remove empty tag file
+            if [[ ! -s "$TAG_FILE" ]]; then
+                rm -f "$TAG_FILE"
+            fi
+        fi
+        
+        echo "✓ Removed tag '$TAG' from page '$PAGE'"
+        ;;
+        
+    list)
+        PAGE_INFO=$(grep "^$PAGE|" "$WIKI_DIR/.wiki/index")
+        CURRENT_TAGS=$(echo "$PAGE_INFO" | cut -d'|' -f5)
+        
+        if [[ -z "$CURRENT_TAGS" ]]; then
+            echo "No tags for page '$PAGE'"
+        else
+            echo "Tags for page '$PAGE':"
+            echo "$CURRENT_TAGS" | tr ',' '\n' | sed 's/^/  /'
+        fi
+        ;;
+        
+    *)
+        echo "Error: Invalid action '$ACTION'"
+        echo "Valid actions: add, remove, list, show"
+        exit 1
+        ;;
+esac

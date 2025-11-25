@@ -1,0 +1,131 @@
+#!/bin/bash
+# wiki-list - List all wiki pages
+
+set -e
+
+WIKI_DIR="${WIKI_DIR:-$HOME/wiki}"
+
+show_help() {
+    cat << EOF
+Usage: wiki-list [OPTIONS]
+
+List all wiki pages.
+
+OPTIONS:
+    -h, --help          Show this help message
+    -l, --long          Show detailed information
+    -s, --sort FIELD    Sort by field: name, title, created, modified (default: name)
+    -r, --reverse       Reverse sort order
+    -t, --tag TAG       Filter by tag
+
+EXAMPLES:
+    wiki-list
+    wiki-list --long
+    wiki-list --sort modified --reverse
+    wiki-list --tag projects
+
+EOF
+}
+
+if [[ ! -d "$WIKI_DIR/.wiki" ]]; then
+    echo "Error: Wiki not initialized. Run 'wiki-init' first."
+    exit 1
+fi
+
+LONG_FORMAT=0
+SORT_FIELD="name"
+REVERSE=0
+FILTER_TAG=""
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -l|--long)
+            LONG_FORMAT=1
+            shift
+            ;;
+        -s|--sort)
+            SORT_FIELD="$2"
+            shift 2
+            ;;
+        -r|--reverse)
+            REVERSE=1
+            shift
+            ;;
+        -t|--tag)
+            FILTER_TAG="$2"
+            shift 2
+            ;;
+        *)
+            echo "Error: Unknown option $1"
+            show_help
+            exit 1
+            ;;
+    esac
+done
+
+# Read index and filter by tag if specified
+INDEX_FILE="$WIKI_DIR/.wiki/index"
+if [[ -n "$FILTER_TAG" ]]; then
+    TAG_FILE="$WIKI_DIR/.wiki/tags/$FILTER_TAG"
+    if [[ ! -f "$TAG_FILE" ]]; then
+        echo "No pages found with tag: $FILTER_TAG"
+        exit 0
+    fi
+    PAGES=$(cat "$TAG_FILE")
+    FILTERED_DATA=$(grep "^#" "$INDEX_FILE"; while read -r page; do grep "^$page|" "$INDEX_FILE"; done <<< "$PAGES")
+else
+    FILTERED_DATA=$(cat "$INDEX_FILE")
+fi
+
+# Sort data
+case $SORT_FIELD in
+    name)
+        SORTED_DATA=$(echo "$FILTERED_DATA" | grep -v "^#" | sort -t'|' -k1)
+        ;;
+    title)
+        SORTED_DATA=$(echo "$FILTERED_DATA" | grep -v "^#" | sort -t'|' -k2)
+        ;;
+    created)
+        SORTED_DATA=$(echo "$FILTERED_DATA" | grep -v "^#" | sort -t'|' -k3)
+        ;;
+    modified)
+        SORTED_DATA=$(echo "$FILTERED_DATA" | grep -v "^#" | sort -t'|' -k4)
+        ;;
+    *)
+        echo "Error: Invalid sort field: $SORT_FIELD"
+        exit 1
+        ;;
+esac
+
+# Reverse if requested
+if [[ $REVERSE -eq 1 ]]; then
+    SORTED_DATA=$(echo "$SORTED_DATA" | tac)
+fi
+
+# Count pages
+PAGE_COUNT=$(echo "$SORTED_DATA" | wc -l)
+
+if [[ $PAGE_COUNT -eq 0 ]]; then
+    echo "No pages found"
+    exit 0
+fi
+
+# Display
+if [[ $LONG_FORMAT -eq 1 ]]; then
+    printf "%-20s %-30s %-12s %-12s %s\n" "NAME" "TITLE" "CREATED" "MODIFIED" "TAGS"
+    printf "%-20s %-30s %-12s %-12s %s\n" "----" "-----" "-------" "--------" "----"
+    echo "$SORTED_DATA" | while IFS='|' read -r name title created modified tags; do
+        printf "%-20s %-30s %-12s %-12s %s\n" "$name" "${title:0:30}" "$created" "$modified" "$tags"
+    done
+else
+    echo "$SORTED_DATA" | while IFS='|' read -r name title created modified tags; do
+        echo "$title ($name)"
+    done
+fi
+
+echo ""
+echo "Total pages: $PAGE_COUNT"
